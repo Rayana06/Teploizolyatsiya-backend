@@ -1,0 +1,41 @@
+name: teploshchit-indexes-extra
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: teploshchit_indexes
+      POSTGRES_USER: teploshchit_indexes
+      POSTGRES_PASSWORD: teploshchit_indexes
+    ports:
+      - "127.0.0.1:5544:5432"
+    volumes:
+      - indexes-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U teploshchit_indexes -d teploshchit_indexes"]
+      interval: 5s
+      retries: 10
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:6380:6379"
+    volumes:
+      - indexes-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+  minio:
+    image: ghcr.io/coollabsio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: teploshchit_indexes
+      MINIO_ROOT_PASSWORD: not-used-in-index-demo
+    ports:
+      - "127.0.0.1:9122:9000"
+      - "127.0.0.1:9121:9001"
+    volumes:
+      - indexes-minio-data:/data
+volumes:
+  indexes-postgres-data:
+  indexes-redis-data:
+  indexes-minio-data:

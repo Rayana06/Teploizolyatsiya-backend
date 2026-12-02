@@ -14,7 +14,7 @@ export class SessionGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
-    const sessionId = request.cookies?.sessionId;
+    const sessionId = request.cookies?.[process.env.SESSION_COOKIE_NAME || 'sessionId'];
     if (typeof sessionId !== 'string' || !sessionId) {
       throw new UnauthorizedException('Требуется аутентификация');
     }

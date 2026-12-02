@@ -1,6 +1,8 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import { performance } from 'node:perf_hooks';
+import Redis from 'ioredis';
 import { InsulationMaterialLike } from '../database/entities/insulation-materials-like.entity';
 import { InsulationMaterial, InsulationMaterialStatus } from '../database/entities/insulation-materials.entity';
 import { MinioStorageService, UploadedMediaFile } from '../storage/minio-storage.service';
@@ -15,8 +17,9 @@ interface CreateMaterialInput {
 }
 
 @Injectable()
-export class InsulationMaterialsApiService {
+export class InsulationMaterialsApiService implements OnModuleDestroy {
   private readonly serializer: InsulationMaterialSerializer;
+  private readonly feedRedis = new Redis({ host: process.env.REDIS_HOST || '127.0.0.1', port: Number(process.env.REDIS_PORT || 6379), lazyConnect: true, maxRetriesPerRequest: 1 });
 
   constructor(
     // ДЛЯ ЗАЩИТЫ: Repository — это ORM TypeORM. Через него код работает с таблицами без ручного SQL.
@@ -26,6 +29,10 @@ export class InsulationMaterialsApiService {
     private readonly storage: MinioStorageService,
   ) {
     this.serializer = new InsulationMaterialSerializer(storage);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    if (this.feedRedis.status !== 'end') await this.feedRedis.quit();
   }
 
   private rejectSystemFields(body: Record<string, unknown>): void {
@@ -45,22 +52,31 @@ export class InsulationMaterialsApiService {
       .where('material.status = :status', { status: InsulationMaterialStatus.Published });
   }
 
-  private async serializeList(query: SelectQueryBuilder<InsulationMaterial>, currentUserId?: number, rich = false) {
+  private async likeCounts(entities: InsulationMaterial[]): Promise<Map<number, number>> {
+    if (!entities.length) return new Map();
+    const rows = await this.likes.createQueryBuilder('like')
+      .innerJoin('like.insulationMaterial', 'material')
+      .select('material.insulationMaterialId', 'materialId')
+      .addSelect('COUNT(like.insulationMaterialLikeId)', 'likeCount')
+      .where('material.insulationMaterialId IN (:...ids)', { ids: entities.map(entity => entity.insulationMaterialId) })
+      .groupBy('material.insulationMaterialId')
+      .getRawMany<{ materialId: string; likeCount: string }>();
+    return new Map(rows.map(row => [Number(row.materialId), Number(row.likeCount)]));
+  }
+
+  private async serializeList(entities: InsulationMaterial[], currentUserId?: number, rich = false) {
     // Для каталога считаем лайки, но не ищем liked: этот признак относится к ленте.
-    const entities = await query
-      .loadRelationCountAndMap('material.insulationLikeCount', 'material.likes')
-      .getMany();
+    const likeCounts = await this.likeCounts(entities);
     return entities.map(material => this.serializer.serializeList(material, {
       currentUserId,
-      likeCount: material.insulationLikeCount,
+      likeCount: likeCounts.get(material.insulationMaterialId) ?? 0,
     }, rich));
   }
 
   private async serializeFeed(query: SelectQueryBuilder<InsulationMaterial>, currentUserId?: number, rich = false) {
     // Лента возвращает один элемент и отдельный признак liked: 0/1 для текущего пользователя.
-    const entities = await query
-      .loadRelationCountAndMap('material.insulationLikeCount', 'material.likes')
-      .getMany();
+    const entities = await query.getMany();
+    const likeCounts = await this.likeCounts(entities);
     const likedRows = entities.length && currentUserId !== undefined ? await this.likes.createQueryBuilder('like')
       .innerJoin('like.insulationMaterial', 'material')
       .select('material.insulationMaterialId', 'materialId')
@@ -70,50 +86,110 @@ export class InsulationMaterialsApiService {
     const likedIds = new Set(likedRows.map(row => Number(row.materialId)));
     return entities.map(material => this.serializer.serializeFeed(material, {
       currentUserId,
-      likeCount: material.insulationLikeCount,
+      likeCount: likeCounts.get(material.insulationMaterialId) ?? 0,
       liked: likedIds.has(material.insulationMaterialId),
     }, rich));
   }
 
   async list(query: Record<string, string | undefined>, currentUserId?: number) {
     // Фильтрация выполняется на бэкенде до чтения результата из БД.
-    const builder = this.publishedQuery().orderBy('material.insulationMaterialId', 'ASC');
+    const page = query.page === undefined ? 1 : Number(query.page);
+    const limit = query.limit === undefined ? 12 : Number(query.limit);
+    if (!Number.isSafeInteger(page) || page < 1 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100 || (page - 1) * limit > 2_000_000) {
+      throw new BadRequestException('page: положительное целое, limit: от 1 до 100');
+    }
+    if (query.indexMode !== undefined && query.indexMode !== 'on' && query.indexMode !== 'off') throw new BadRequestException('indexMode: on или off');
+    const builder = this.publishedQuery().orderBy('material.priceRubM2', 'ASC', 'NULLS LAST').addOrderBy('material.insulationMaterialId', 'ASC');
     if (query.maxThicknessMm !== undefined) {
       const value = Number(query.maxThicknessMm);
       if (!Number.isInteger(value) || value < 1 || value > 1000) throw new BadRequestException('maxThicknessMm: целое число от 1 до 1000');
       builder.andWhere('material.thicknessMm <= :maxThicknessMm', { maxThicknessMm: value });
     }
-    if (query.insulationType?.trim()) builder.andWhere('LOWER(material.insulationType) = LOWER(:insulationType)', { insulationType: query.insulationType.trim() });
+    if (query.insulationType?.trim()) builder.andWhere('material.insulationType = :insulationType', { insulationType: query.insulationType.trim() });
     if (query.search?.trim()) builder.andWhere('LOWER(material.name) LIKE LOWER(:search)', { search: `%${query.search.trim()}%` });
     if (query.maxPriceRubM2 !== undefined) {
       const maxPriceRubM2 = Number(query.maxPriceRubM2);
       if (!Number.isFinite(maxPriceRubM2) || maxPriceRubM2 < 0) throw new BadRequestException('Некорректная максимальная цена');
       builder.andWhere('material.priceRubM2 <= :maxPriceRubM2', { maxPriceRubM2 });
     }
-    const items = await this.serializeList(builder, currentUserId, query.view === 'rich');
-    return { items, count: items.length };
+    const runner = this.dataSource.createQueryRunner();
+    await runner.connect();
+    try {
+      await runner.startTransaction();
+      if (query.indexMode === 'off') {
+        await runner.query('SET LOCAL enable_indexscan = off');
+        await runner.query('SET LOCAL enable_indexonlyscan = off');
+        await runner.query('SET LOCAL enable_bitmapscan = off');
+      } else if (query.indexMode === 'on') {
+        await runner.query('SET LOCAL enable_seqscan = off');
+      }
+      builder.setQueryRunner(runner);
+      const total = await builder.getCount();
+      const start = performance.now();
+      const entities = await builder.skip((page - 1) * limit).take(limit).getMany();
+      const queryMs = Math.round((performance.now() - start) * 100) / 100;
+      const items = await this.serializeList(entities, currentUserId, query.view === 'rich');
+      const [sql, params] = builder.getQueryAndParameters();
+      const explain = await runner.query(`EXPLAIN (FORMAT JSON) ${sql}`, params);
+      await runner.commitTransaction();
+      const plan = JSON.stringify(explain[0]['QUERY PLAN'][0].Plan);
+      return { items, count: items.length, total, page, limit, totalPages: Math.ceil(total / limit), queryMs, indexMode: query.indexMode || 'auto', plan: plan.match(/Index Only Scan|Index Scan|Bitmap Index Scan|Seq Scan/)?.[0] || 'другой план' };
+    } catch (error) {
+      await runner.rollbackTransaction();
+      throw error;
+    } finally {
+      await runner.release();
+    }
   }
 
-  async feed(rawId?: string, next?: string, currentUserId?: number, rich = false) {
-    // Без id и параметров начинается просмотр ленты: возвращается первый опубликованный элемент.
+  async feed(rawId?: string, next?: string, currentUserId?: number, rich = false, feedSessionId?: string) {
+    // Без id и параметров начинается просмотр случайной партии из 100 опубликованных услуг.
     // Для кнопки «Далее» обязательны одновременно id текущего элемента и next=true.
     if (next !== undefined && next !== 'true') throw new BadRequestException('next может быть только true');
     if (rawId !== undefined && !/^[1-9]\d*$/.test(rawId)) throw new NotFoundException('Услуга не найдена');
     const id = rawId ? Number(rawId) : undefined;
     if (id !== undefined && next !== 'true') throw new BadRequestException('Для URL с id требуется параметр next=true');
     if (id === undefined && next === 'true') throw new BadRequestException('Для next=true требуется id текущей услуги в URL');
-    let items;
-    if (next === 'true') {
-      items = await this.serializeFeed(this.publishedQuery()
-        .andWhere('material.insulationMaterialId > :id', { id })
-        .orderBy('material.insulationMaterialId', 'ASC').take(1), currentUserId, rich);
-      // Если курсор указывает на последний элемент, лента циклически возвращается к первому.
-      if (!items.length) items = await this.serializeFeed(this.publishedQuery().orderBy('material.insulationMaterialId', 'ASC').take(1), currentUserId, rich);
-    } else {
-      items = await this.serializeFeed(this.publishedQuery().orderBy('material.insulationMaterialId', 'ASC').take(1), currentUserId, rich);
+    if (!feedSessionId) throw new BadRequestException('Нет сессии ленты');
+    const key = `feed:${feedSessionId}`;
+    const stateKey = `${key}:state`;
+    let state = await this.feedRedis.hgetall(stateKey);
+    let cards = await this.feedRedis.lrange(key, 0, -1);
+    const needBatch = !cards.length || state.position === undefined || (next === 'true' && Number(state.position) >= cards.length - 1);
+    if (cards.length && state.position !== undefined && next === 'true' && Number(JSON.parse(cards[Number(state.position)]).id) !== id) throw new BadRequestException('Лента изменилась: перезагрузите страницу');
+    if (needBatch) {
+      const rows = await this.dataSource.query(`SELECT insulation_material_id AS id FROM insulation_materials WHERE status = 'published' ORDER BY random() LIMIT 100`);
+      const ids = rows.map((row: { id: number }) => Number(row.id));
+      if (!ids.length) throw new NotFoundException('Услуга не найдена');
+      const entities = await this.materials.createQueryBuilder('material').where('material.insulationMaterialId IN (:...ids)', { ids }).getMany();
+      const byId = new Map(entities.map(entity => [entity.insulationMaterialId, entity]));
+      const counts = await this.likeCounts(entities);
+      const liked = currentUserId === undefined ? new Set<number>() : new Set((await this.likes.createQueryBuilder('like').innerJoin('like.insulationMaterial', 'material').select('material.insulationMaterialId', 'id').where('like.user = :currentUserId', { currentUserId }).andWhere('material.insulationMaterialId IN (:...ids)', { ids }).getRawMany<{ id: number }>()).map(row => Number(row.id)));
+      cards = ids.map((cardId: number) => {
+        const material = byId.get(cardId)!;
+        return JSON.stringify(this.serializer.serializeFeed(material, { currentUserId, likeCount: counts.get(cardId) ?? 0, liked: liked.has(cardId) }, true));
+      });
+      const batch = Number(state.batch || 0) + 1;
+      const tx = this.feedRedis.multi().del(key).rpush(key, ...cards).expire(key, 3600).hset(stateKey, 'batch', batch, 'position', 0).expire(stateKey, 3600);
+      await tx.exec();
+      state = { batch: String(batch), position: '0' };
     }
-    if (!items.length) throw new NotFoundException('Услуга не найдена');
-    return items[0];
+    const position = next === 'true' && !needBatch ? Number(state.position) + 1 : Number(state.position);
+    if (position >= cards.length) throw new NotFoundException('Услуга не найдена');
+    await this.feedRedis.hset(stateKey, 'position', position);
+    await this.feedRedis.expire(stateKey, 3600);
+    await this.feedRedis.expire(key, 3600);
+    const card = JSON.parse(cards[position]);
+    if (!rich) for (const field of ['brand', 'application', 'priceRubM2', 'publishedAt']) delete card[field];
+    return { ...card, feedPosition: position + 1, feedBatch: Number(state.batch), feedBatchSize: cards.length, feedSequence: (Number(state.batch) - 1) * 100 + position + 1 };
+  }
+
+  async details(rawId: string, currentUserId?: number) {
+    if (!/^[1-9]\d*$/.test(rawId)) throw new NotFoundException('Услуга не найдена');
+    const material = await this.materials.findOneBy({ insulationMaterialId: Number(rawId), status: InsulationMaterialStatus.Published });
+    if (!material) throw new NotFoundException('Услуга не найдена');
+    const counts = await this.likeCounts([material]);
+    return this.serializer.serializeList(material, { currentUserId, likeCount: counts.get(material.insulationMaterialId) ?? 0 }, true);
   }
 
   async draft(currentUserId: number) {

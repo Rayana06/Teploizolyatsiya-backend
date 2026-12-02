@@ -5,6 +5,9 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node --env-file-if-exists=.env dist/main.js",
+    "start:indexes": "node --env-file=.env.indexes dist/main.js",
+    "seed:index": "node --env-file=.env.indexes scripts/seed-catalog.mjs",
+    "check:index": "node scripts/verify-catalog.mjs",
     "start:dev": "npm run build && npm start",
     "test": "npm run build && node --env-file-if-exists=.env --experimental-strip-types --test --test-concurrency=1 test/*.test.ts",
     "diagram:build": "node scripts/build-lab2-staruml.mjs",

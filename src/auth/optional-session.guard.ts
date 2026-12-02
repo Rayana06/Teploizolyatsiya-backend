@@ -14,7 +14,7 @@ export class OptionalSessionGuard implements CanActivate {
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<SessionRequest>();
-    const sessionId = request.cookies?.sessionId;
+    const sessionId = request.cookies?.[process.env.SESSION_COOKIE_NAME || 'sessionId'];
     if (typeof sessionId !== 'string' || !sessionId) return true;
 
     const userId = await this.sessions.getUserId(sessionId);

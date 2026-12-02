@@ -1,4 +1,6 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import type { Response } from 'express';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { ApiBody, ApiConsumes, ApiCookieAuth, ApiOperation, ApiParam, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { AuthenticatedRequest, SessionRequest } from '../auth/authenticated-request';
@@ -7,6 +9,8 @@ import { SessionGuard } from '../auth/session.guard';
 import { UploadedMediaFile } from '../storage/minio-storage.service';
 import { InsulationMaterialsApiService } from './insulation-materials-api.service';
 import { CreateInsulationMaterialDto, SetLikeDto } from './dto/insulation-material.dto';
+
+const sessionCookieName = process.env.SESSION_COOKIE_NAME || 'sessionId';
 
 function mediaFileFilter(_request: unknown, file: UploadedMediaFile, callback: (error: Error | null, accept: boolean) => void) {
   const accepted = file.originalname === undefined
@@ -29,6 +33,9 @@ export class InsulationMaterialsApiController {
   @ApiQuery({ name: 'search', required: false, type: String, example: 'Технолайт' })
   @ApiQuery({ name: 'maxPriceRubM2', required: false, type: Number, example: 322.22 })
   @ApiQuery({ name: 'view', required: false, enum: ['rich'], description: 'Расширенные поля React-карточки' })
+  @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
+  @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
+  @ApiQuery({ name: 'indexMode', required: false, enum: ['on', 'off'], description: 'Демонстрация плана запроса' })
   @ApiResponse({ status: 200, description: 'Список и количество услуг' })
   list(@Req() request: SessionRequest, @Query() query: Record<string, string | undefined>) {
     return this.service.list(query, request.currentUser?.userId);
@@ -43,23 +50,38 @@ export class InsulationMaterialsApiController {
   @ApiQuery({ name: 'next', required: false, enum: ['true'], description: 'Используется только вместе с id' })
   @ApiQuery({ name: 'view', required: false, enum: ['rich'], description: 'Расширенные поля React-карточки' })
   @ApiResponse({ status: 200, description: 'Одна опубликованная услуга' })
-  feed(@Req() request: SessionRequest, @Param('id') id?: string, @Query('next') next?: string, @Query('view') view?: string) {
-    return this.service.feed(id, next, request.currentUser?.userId, view === 'rich');
+  feed(@Req() request: SessionRequest, @Res({ passthrough: true }) response: Response, @Param('id') id?: string, @Query('next') next?: string, @Query('view') view?: string) {
+    let feedSessionId = request.sessionId;
+    if (!feedSessionId) {
+      const existing = request.cookies?.feedSessionId;
+      feedSessionId = typeof existing === 'string' && /^[0-9a-f-]{36}$/i.test(existing) ? existing : randomUUID();
+      response.cookie('feedSessionId', feedSessionId, { httpOnly: true, sameSite: 'lax', secure: process.env.COOKIE_SECURE === 'true', maxAge: 3600_000, path: '/' });
+    }
+    return this.service.feed(id, next, request.currentUser?.userId, view === 'rich', feedSessionId);
   }
 
   // id не передаётся: черновик ищется по текущему пользователю из singleton-функции.
   @Get('draft')
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Получить свой черновик' })
   @ApiResponse({ status: 401, description: 'Нет действующей сессии' })
   draft(@Req() request: AuthenticatedRequest) {
     return this.service.draft(request.currentUser.userId);
   }
 
+  @Get(':id')
+  @UseGuards(OptionalSessionGuard)
+  @ApiOperation({ summary: 'Получить опубликованную услугу по ID' })
+  @ApiParam({ name: 'id', type: Number })
+  @ApiResponse({ status: 200, description: 'Карточка услуги' })
+  details(@Req() request: SessionRequest, @Param('id') id: string) {
+    return this.service.details(id, request.currentUser?.userId);
+  }
+
   @Post('draft/start')
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiConsumes('multipart/form-data')
   @ApiOperation({ summary: 'Первый этап: название и необязательные фото/видео' })
   @ApiBody({ schema: { type: 'object', required: ['name'], properties: { name: { type: 'string' }, image: { type: 'string', format: 'binary' }, video: { type: 'string', format: 'binary' } } } })
@@ -72,7 +94,7 @@ export class InsulationMaterialsApiController {
 
   @Patch('draft/:id')
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Второй этап: заполнить поля своего черновика' })
   @ApiBody({ schema: { type: 'object', required: ['shortDescription', 'insulationType', 'thicknessMm', 'priceRubM2'], properties: { shortDescription: { type: 'string' }, insulationType: { type: 'string' }, thicknessMm: { type: 'integer' }, priceRubM2: { type: 'number' }, brand: { type: 'string' }, application: { type: 'string' } } } })
   updateDraft(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() body: Record<string, unknown>) {
@@ -82,7 +104,7 @@ export class InsulationMaterialsApiController {
   // multipart/form-data позволяет принять обычные поля и настоящие файлы image/video.
   @Post()
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Создать черновик с изображением и видео' })
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: CreateInsulationMaterialDto })
@@ -107,7 +129,7 @@ export class InsulationMaterialsApiController {
   // Отдельный метод смены статуса: черновик можно опубликовать, но вернуть назад нельзя.
   @Put(':id/publish')
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Опубликовать свой черновик' })
   @ApiParam({ name: 'id', type: Number })
   @ApiBody({ schema: { type: 'object', additionalProperties: false } })
@@ -122,7 +144,7 @@ export class InsulationMaterialsApiController {
   @Delete(':id')
   @HttpCode(204)
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Логически удалить свою услугу' })
   @ApiParam({ name: 'id', type: Number })
   @ApiResponse({ status: 204, description: 'Статус изменён на deleted' })
@@ -135,7 +157,7 @@ export class InsulationMaterialsApiController {
   // liked=1 ставит лайк, liked=0 отменяет его.
   @Post(':id/like')
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Поставить или снять лайк' })
   @ApiParam({ name: 'id', type: Number })
   @ApiBody({ type: SetLikeDto })

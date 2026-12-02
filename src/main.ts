@@ -9,6 +9,7 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { InsulationMaterialsModule } from './insulation-materials/insulation-materials.module';
 
 export async function createInsulationApplication() {
+  const sessionCookieName = process.env.SESSION_COOKIE_NAME || 'sessionId';
   const app = await NestFactory.create<NestExpressApplication>(InsulationMaterialsModule);
   app.use(cookieParser());
   app.setBaseViewsDir(join(__dirname, '..', 'views'));
@@ -23,12 +24,12 @@ export async function createInsulationApplication() {
   const swaggerConfig = new DocumentBuilder()
     .setTitle('Теплощит — API лабораторной работы №4')
     .setDescription([
-      'Сессионная аутентификация через cookie `sessionId` и Redis.',
+      `Сессионная аутентификация через cookie \`${sessionCookieName}\` и Redis.`,
       'Сначала выполните `POST /api/users/authenticate`: Swagger UI получит cookie и будет отправлять её автоматически.',
       'Без сессии доступны публичные GET-методы списка и ленты.',
     ].join('\n\n'))
     .setVersion('4.0')
-    .addCookieAuth('sessionId', { type: 'apiKey', in: 'cookie' }, 'sessionId')
+    .addCookieAuth(sessionCookieName, { type: 'apiKey', in: 'cookie' }, sessionCookieName)
     .build();
   SwaggerModule.setup('swagger', app, SwaggerModule.createDocument(app, swaggerConfig), {
     swaggerOptions: { withCredentials: true },

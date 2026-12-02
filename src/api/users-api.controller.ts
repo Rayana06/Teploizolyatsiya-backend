@@ -12,6 +12,8 @@ import { SessionService } from '../session/session.service';
 import { UserSerializer } from './user.serializer';
 import { AuthenticateUserDto, RegisterUserDto } from './dto/user.dto';
 
+const sessionCookieName = process.env.SESSION_COOKIE_NAME || 'sessionId';
+
 @ApiTags('Пользователи и сессии')
 @Controller('api/users')
 export class UsersApiController {
@@ -52,7 +54,7 @@ export class UsersApiController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Войти и создать Redis-сессию' })
   @ApiBody({ type: AuthenticateUserDto })
-  @ApiResponse({ status: 200, description: 'Возвращает пользователя и устанавливает HttpOnly-cookie sessionId' })
+  @ApiResponse({ status: 200, description: 'Возвращает пользователя и устанавливает HttpOnly-cookie сессии' })
   @ApiResponse({ status: 401, description: 'Неверный email или пароль' })
   async authenticate(
     @Body() body: AuthenticateUserDto,
@@ -70,7 +72,7 @@ export class UsersApiController {
 
     const sessionId = randomUUID();
     await this.sessions.create(sessionId, user.userId);
-    response.cookie('sessionId', sessionId, {
+    response.cookie(sessionCookieName, sessionId, {
       httpOnly: true,
       sameSite: 'lax',
       secure: process.env.COOKIE_SECURE === 'true',
@@ -84,7 +86,7 @@ export class UsersApiController {
   @Post('logout')
   @HttpCode(200)
   @UseGuards(SessionGuard)
-  @ApiCookieAuth('sessionId')
+  @ApiCookieAuth(sessionCookieName)
   @ApiOperation({ summary: 'Выйти: удалить Redis-сессию и cookie' })
   @ApiResponse({ status: 200, description: 'Сессия удалена' })
   @ApiResponse({ status: 401, description: 'Нет действующей сессии' })
@@ -93,7 +95,7 @@ export class UsersApiController {
     @Res({ passthrough: true }) response: Response,
   ) {
     await this.sessions.destroy(request.sessionId);
-    response.clearCookie('sessionId', { path: '/' });
+    response.clearCookie(sessionCookieName, { path: '/' });
     return { ok: true };
   }
 }
