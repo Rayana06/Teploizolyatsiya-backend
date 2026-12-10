@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, StreamableFile, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -68,6 +68,13 @@ export class InsulationMaterialsApiController {
   @ApiResponse({ status: 401, description: 'Нет действующей сессии' })
   draft(@Req() request: AuthenticatedRequest) {
     return this.service.draft(request.currentUser.userId);
+  }
+
+  @Get(':id/image')
+  @ApiOperation({ summary: 'Получить изображение опубликованной услуги из MinIO' })
+  async image(@Param('id') id: string) {
+    const { stream, type } = await this.service.image(id);
+    return new StreamableFile(stream, { type });
   }
 
   @Get(':id')

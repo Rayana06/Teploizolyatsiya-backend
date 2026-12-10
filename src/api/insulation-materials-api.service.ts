@@ -184,6 +184,25 @@ export class InsulationMaterialsApiService implements OnModuleDestroy {
     return { ...card, feedPosition: position + 1, feedBatch: Number(state.batch), feedBatchSize: cards.length, feedSequence: (Number(state.batch) - 1) * 100 + position + 1 };
   }
 
+  async image(rawId: string) {
+    if (!/^[1-9]\d{0,9}$/.test(rawId) || Number(rawId) > 2147483647) {
+      throw new NotFoundException('Изображение не найдено');
+    }
+    const material = await this.publishedQuery()
+      .andWhere('material.insulationMaterialId = :id', { id: Number(rawId) })
+      .getOne();
+    const name = material?.imageUrl;
+    const types: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' };
+    const extension = name?.match(/^[a-z0-9._-]+\.(jpg|jpeg|png|webp|gif|avif)$/i)?.[1];
+    if (!name || !extension) throw new NotFoundException('Изображение не найдено');
+    try {
+      return { stream: await this.storage.readImage(name), type: types[extension.toLowerCase()] };
+    } catch (error) {
+      if ((error as { code?: string }).code === 'NoSuchKey') throw new NotFoundException('Изображение не найдено');
+      throw error;
+    }
+  }
+
   async details(rawId: string, currentUserId?: number) {
     if (!/^[1-9]\d*$/.test(rawId)) throw new NotFoundException('Услуга не найдена');
     const material = await this.materials.findOneBy({ insulationMaterialId: Number(rawId), status: InsulationMaterialStatus.Published });

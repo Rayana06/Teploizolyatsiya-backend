@@ -7,6 +7,7 @@ import { AlignLab2Review1759200000000 } from '../database/migrations/17592000000
 import { CreateLab2Schema1757900000000 } from '../database/migrations/1757900000000-create-lab2-schema';
 import { AddLab3SystemFields1760000000000 } from '../database/migrations/1760000000000-add-lab3-system-fields';
 import { AddMaterialCardDetails1795600000000 } from '../database/migrations/1795600000000-add-material-card-details';
+import { AddEnglishDescription1795800000000 } from '../database/migrations/1795800000000-add-english-description';
 import { AddCatalogIndex1795700000000 } from '../database/migrations/1795700000000-add-catalog-index';
 import { InsulationMaterialsController } from './insulation-materials.controller';
 import { InsulationMaterialsApiController } from '../api/insulation-materials-api.controller';
@@ -32,7 +33,7 @@ if (indexWorkload && (process.env.POSTGRES_DB !== 'teploshchit_indexes' || Numbe
       password: process.env.POSTGRES_PASSWORD || 'teploshchit',
       database: process.env.POSTGRES_DB || 'teploshchit',
       entities: [User, InsulationMaterial, InsulationMaterialLike],
-      migrations: [CreateLab2Schema1757900000000, AlignLab2Review1759200000000, AddLab3SystemFields1760000000000, AddMaterialCardDetails1795600000000, ...(indexWorkload ? [AddCatalogIndex1795700000000] : [])],
+      migrations: [CreateLab2Schema1757900000000, AlignLab2Review1759200000000, AddLab3SystemFields1760000000000, AddMaterialCardDetails1795600000000, ...(indexWorkload ? [AddCatalogIndex1795700000000] : []), AddEnglishDescription1795800000000],
       migrationsRun: true,
       synchronize: false,
       logging: process.env.TYPEORM_LOGGING === 'true',
