@@ -38,5 +38,10 @@ export async function createInsulationApplication() {
 }
 
 if (require.main === module) {
-  createInsulationApplication().then(app => app.listen(Number(process.env.PORT || 3001), '127.0.0.1'));
+  const host = process.env.API_BIND_HOST || '127.0.0.1';
+  const port = Number(process.env.PORT || 3001);
+  createInsulationApplication().then(async app => {
+    await app.listen(port, host);
+    console.log(`Теплощит API: http://${host}:${port}/api/insulation-materials`);
+  });
 }

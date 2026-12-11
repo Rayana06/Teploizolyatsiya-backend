@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query, Req, Res, StreamableFile, UploadedFiles, UseGuards, UseInterceptors } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { Response } from 'express';
 import { FileFieldsInterceptor } from '@nestjs/platform-express';
@@ -32,6 +32,7 @@ export class InsulationMaterialsApiController {
   @ApiQuery({ name: 'insulationType', required: false, type: String, example: 'Минвата' })
   @ApiQuery({ name: 'search', required: false, type: String, example: 'Технолайт' })
   @ApiQuery({ name: 'maxPriceRubM2', required: false, type: Number, example: 322.22 })
+  @ApiQuery({ name: 'hasEnglishDescription', required: false, enum: ['true'], description: 'Материалы с описанием для поиска по фото' })
   @ApiQuery({ name: 'view', required: false, enum: ['rich'], description: 'Расширенные поля React-карточки' })
   @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
@@ -68,6 +69,13 @@ export class InsulationMaterialsApiController {
   @ApiResponse({ status: 401, description: 'Нет действующей сессии' })
   draft(@Req() request: AuthenticatedRequest) {
     return this.service.draft(request.currentUser.userId);
+  }
+
+  @Get(':id/image')
+  @ApiOperation({ summary: 'Получить изображение опубликованной услуги из MinIO' })
+  async image(@Param('id') id: string) {
+    const { stream, type } = await this.service.image(id);
+    return new StreamableFile(stream, { type });
   }
 
   @Get(':id')

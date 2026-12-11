@@ -27,6 +27,7 @@ export class InsulationMaterialSerializer {
         priceRubM2: material.priceRubM2 === null ? null : Number(material.priceRubM2),
         publishedAt: material.publishedAt,
         shortDescription: material.shortDescription,
+        shortDescriptionEn: material.shortDescriptionEn,
         videoUrl: this.storage.publicObjectUrl(material.videoUrl),
       } : {}),
     };

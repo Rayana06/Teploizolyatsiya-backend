@@ -105,6 +105,7 @@ export class InsulationMaterialsApiService implements OnModuleDestroy {
       if (!Number.isInteger(value) || value < 1 || value > 1000) throw new BadRequestException('maxThicknessMm: целое число от 1 до 1000');
       builder.andWhere('material.thicknessMm <= :maxThicknessMm', { maxThicknessMm: value });
     }
+    if (query.hasEnglishDescription === 'true') builder.andWhere('material.shortDescriptionEn IS NOT NULL');
     if (query.insulationType?.trim()) builder.andWhere('material.insulationType = :insulationType', { insulationType: query.insulationType.trim() });
     if (query.search?.trim()) builder.andWhere('LOWER(material.name) LIKE LOWER(:search)', { search: `%${query.search.trim()}%` });
     if (query.maxPriceRubM2 !== undefined) {
@@ -182,6 +183,25 @@ export class InsulationMaterialsApiService implements OnModuleDestroy {
     const card = JSON.parse(cards[position]);
     if (!rich) for (const field of ['brand', 'application', 'priceRubM2', 'publishedAt']) delete card[field];
     return { ...card, feedPosition: position + 1, feedBatch: Number(state.batch), feedBatchSize: cards.length, feedSequence: (Number(state.batch) - 1) * 100 + position + 1 };
+  }
+
+  async image(rawId: string) {
+    if (!/^[1-9]\d{0,9}$/.test(rawId) || Number(rawId) > 2147483647) {
+      throw new NotFoundException('Изображение не найдено');
+    }
+    const material = await this.publishedQuery()
+      .andWhere('material.insulationMaterialId = :id', { id: Number(rawId) })
+      .getOne();
+    const name = material?.imageUrl;
+    const types: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' };
+    const extension = name?.match(/^[a-z0-9._-]+\.(jpg|jpeg|png|webp|gif|avif)$/i)?.[1];
+    if (!name || !extension) throw new NotFoundException('Изображение не найдено');
+    try {
+      return { stream: await this.storage.readImage(name), type: types[extension.toLowerCase()] };
+    } catch (error) {
+      if ((error as { code?: string }).code === 'NoSuchKey') throw new NotFoundException('Изображение не найдено');
+      throw error;
+    }
   }
 
   async details(rawId: string, currentUserId?: number) {

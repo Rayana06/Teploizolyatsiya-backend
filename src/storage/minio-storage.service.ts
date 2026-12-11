@@ -64,6 +64,10 @@ export class MinioStorageService {
     return `${this.publicUrl}/${this.bucket}/${encodeURIComponent(objectName)}`;
   }
 
+  readImage(objectName: string) {
+    return this.client.getObject(this.bucket, objectName);
+  }
+
   async remove(objectName: string | null): Promise<void> {
     if (!objectName || /^(https?:\/\/|\/)/.test(objectName)) return;
     try {

@@ -23,6 +23,9 @@ export class InsulationMaterial {
   @Column({ name: 'short_description', type: 'varchar', length: 300, nullable: true })
   shortDescription!: string | null;
 
+  @Column({ name: 'short_description_en', type: 'varchar', length: 100, nullable: true })
+  shortDescriptionEn!: string | null;
+
   @Column({ name: 'status', type: 'enum', enum: InsulationMaterialStatus, enumName: 'insulation_material_status', default: InsulationMaterialStatus.Draft })
   status!: InsulationMaterialStatus;
 
