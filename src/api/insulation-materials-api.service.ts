@@ -1,6 +1,8 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleDestroy } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository, SelectQueryBuilder } from 'typeorm';
+import { open } from 'node:fs/promises';
+import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import Redis from 'ioredis';
 import { InsulationMaterialLike } from '../database/entities/insulation-materials-like.entity';
@@ -105,6 +107,7 @@ export class InsulationMaterialsApiService implements OnModuleDestroy {
       if (!Number.isInteger(value) || value < 1 || value > 1000) throw new BadRequestException('maxThicknessMm: целое число от 1 до 1000');
       builder.andWhere('material.thicknessMm <= :maxThicknessMm', { maxThicknessMm: value });
     }
+    if (query.hasEnglishDescription === 'true') builder.andWhere('material.shortDescriptionEn IS NOT NULL');
     if (query.insulationType?.trim()) builder.andWhere('material.insulationType = :insulationType', { insulationType: query.insulationType.trim() });
     if (query.search?.trim()) builder.andWhere('LOWER(material.name) LIKE LOWER(:search)', { search: `%${query.search.trim()}%` });
     if (query.maxPriceRubM2 !== undefined) {
@@ -184,21 +187,31 @@ export class InsulationMaterialsApiService implements OnModuleDestroy {
     return { ...card, feedPosition: position + 1, feedBatch: Number(state.batch), feedBatchSize: cards.length, feedSequence: (Number(state.batch) - 1) * 100 + position + 1 };
   }
 
-  async image(rawId: string) {
-    if (!/^[1-9]\d{0,9}$/.test(rawId) || Number(rawId) > 2147483647) {
-      throw new NotFoundException('Изображение не найдено');
-    }
+  async media(rawId: string, kind: 'image' | 'video') {
+    const notFound = () => new NotFoundException('Медиафайл не найден');
+    if (!/^[1-9]\d{0,9}$/.test(rawId) || Number(rawId) > 2147483647) throw notFound();
+
     const material = await this.publishedQuery()
       .andWhere('material.insulationMaterialId = :id', { id: Number(rawId) })
       .getOne();
-    const name = material?.imageUrl;
-    const types: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' };
-    const extension = name?.match(/^[a-z0-9._-]+\.(jpg|jpeg|png|webp|gif|avif)$/i)?.[1];
-    if (!name || !extension) throw new NotFoundException('Изображение не найдено');
+    const name = kind === 'image' ? material?.imageUrl : material?.videoUrl;
+    const types: Record<string, string> = kind === 'image'
+      ? { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif' }
+      : { mp4: 'video/mp4', webm: 'video/webm' };
+    const staticPrefix = '/insulation-materials-assets/products/';
+    const isStatic = name?.startsWith(staticPrefix);
+    const filename = isStatic ? name!.slice(staticPrefix.length) : name;
+    const extension = filename?.match(/^[a-z0-9._-]+\.([a-z0-9]+)$/i)?.[1]?.toLowerCase();
+    if (!filename || !extension || !Object.hasOwn(types, extension)) throw notFound();
+
     try {
-      return { stream: await this.storage.readImage(name), type: types[extension.toLowerCase()] };
+      const stream = isStatic
+        ? (await open(join(__dirname, '..', '..', 'public', 'products', filename))).createReadStream()
+        : await this.storage.readObject(filename);
+      return { stream, type: types[extension] };
     } catch (error) {
-      if ((error as { code?: string }).code === 'NoSuchKey') throw new NotFoundException('Изображение не найдено');
+      const code = (error as { code?: string }).code;
+      if (code === 'NoSuchKey' || code === 'ENOENT') throw notFound();
       throw error;
     }
   }

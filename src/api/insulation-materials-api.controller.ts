@@ -32,6 +32,7 @@ export class InsulationMaterialsApiController {
   @ApiQuery({ name: 'insulationType', required: false, type: String, example: 'Минвата' })
   @ApiQuery({ name: 'search', required: false, type: String, example: 'Технолайт' })
   @ApiQuery({ name: 'maxPriceRubM2', required: false, type: Number, example: 322.22 })
+  @ApiQuery({ name: 'hasEnglishDescription', required: false, enum: ['true'], description: 'Материалы с описанием для поиска по фото' })
   @ApiQuery({ name: 'view', required: false, enum: ['rich'], description: 'Расширенные поля React-карточки' })
   @ApiQuery({ name: 'page', required: false, type: Number, minimum: 1 })
   @ApiQuery({ name: 'limit', required: false, type: Number, minimum: 1, maximum: 100 })
@@ -71,9 +72,16 @@ export class InsulationMaterialsApiController {
   }
 
   @Get(':id/image')
-  @ApiOperation({ summary: 'Получить изображение опубликованной услуги из MinIO' })
+  @ApiOperation({ summary: 'Получить изображение опубликованной услуги' })
   async image(@Param('id') id: string) {
-    const { stream, type } = await this.service.image(id);
+    const { stream, type } = await this.service.media(id, 'image');
+    return new StreamableFile(stream, { type });
+  }
+
+  @Get(':id/video')
+  @ApiOperation({ summary: 'Получить видео опубликованной услуги' })
+  async video(@Param('id') id: string) {
+    const { stream, type } = await this.service.media(id, 'video');
     return new StreamableFile(stream, { type });
   }
 
