@@ -72,9 +72,16 @@ export class InsulationMaterialsApiController {
   }
 
   @Get(':id/image')
-  @ApiOperation({ summary: 'Получить изображение опубликованной услуги из MinIO' })
+  @ApiOperation({ summary: 'Получить изображение опубликованной услуги' })
   async image(@Param('id') id: string) {
-    const { stream, type } = await this.service.image(id);
+    const { stream, type } = await this.service.media(id, 'image');
+    return new StreamableFile(stream, { type });
+  }
+
+  @Get(':id/video')
+  @ApiOperation({ summary: 'Получить видео опубликованной услуги' })
+  async video(@Param('id') id: string) {
+    const { stream, type } = await this.service.media(id, 'video');
     return new StreamableFile(stream, { type });
   }
 

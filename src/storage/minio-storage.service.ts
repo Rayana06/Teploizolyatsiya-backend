@@ -64,7 +64,7 @@ export class MinioStorageService {
     return `${this.publicUrl}/${this.bucket}/${encodeURIComponent(objectName)}`;
   }
 
-  readImage(objectName: string) {
+  readObject(objectName: string) {
     return this.client.getObject(this.bucket, objectName);
   }
 
